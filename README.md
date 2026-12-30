@@ -46,3 +46,20 @@ This mode requires a compatible Linux kernel with BTF and eBPF tracing support, 
 The helper uses verifier-checked tracing programs to observe TCP and UDP socket I/O and update byte counters. It does not capture payload contents or alter socket return values, traffic, network configuration, or kernel files. Its links are unpinned and detach when the helper exits. This mode runs custom programs in the kernel, so use default mode if you want to keep custom code out of the kernel. [eBPF tracing program types](https://docs.ebpf.io/linux/program-type/BPF_PROG_TYPE_TRACING/)
 
 The application view reports socket payload, while system totals come from the network interface. They can differ due to protocol overhead, retransmissions, VPNs and traffic handled by the kernel. The eBPF helper excludes loopback connections where the peer or bind address is available. Netter uses the read-only TCP sampler for the local proxy client connections.
+
+### Start eBPF automatically
+
+From a trusted copy of the source, run this in a terminal as the account that should run Netter. Stop any manually running instance first so the service can use the dashboard port and history database.
+
+```sh
+sh install-ebpf-startup.sh
+```
+
+The installer builds the helper, requests administrator approval to install root-owned files under `/usr/local/libexec/netter`, and adds a sudo rule for that account. The rule is limited to the installed helper, the installed BPF object, and a sampling interval of 1–60 seconds. The dashboard and history run under your account. The installer checks that eBPF is active at `http://127.0.0.1:8727` before enabling the user service at login.
+
+```sh
+systemctl --user status netter.service
+journalctl --user -u netter.service -n 30
+```
+
+To collect before login and after logout, enable lingering with `loginctl enable-linger "$USER"`.

@@ -24,6 +24,7 @@ from urllib.parse import parse_qs, urlsplit
 
 
 ROOT = Path(__file__).resolve().parent
+BPF_INSTALL_ROOT = Path("/usr/local/libexec/netter")
 RANGES = {"live": (300, 5), "1h": (3600, 60), "24h": (86400, 1800),
           "7d": (604800, 10800), "30d": (2592000, 43200)}
 ASSETS = {"/": ("index.html", "text/html"), "/style.css": ("style.css", "text/css"),
@@ -273,27 +274,26 @@ class BpfProbe(AppProbe):
         if not Path("/sys/kernel/btf/vmlinux").is_file():
             self.status = "Kernel BTF is unavailable"
             return
-        if not shutil.which("make") or not shutil.which("sudo"):
-            self.status = "make and sudo are required"
-            return
+        installed = ROOT == BPF_INSTALL_ROOT
+        helper_dir = ROOT if installed else ROOT / "build"
+        sudo = "/usr/bin/sudo" if installed else shutil.which("sudo")
         try:
-            subprocess.run(["make", "-s"], cwd=ROOT, check=True)
-            subprocess.run(["sudo", "-n", "-v"], check=True, stderr=subprocess.DEVNULL)
-        except subprocess.CalledProcessError as error:
-            if error.cmd[0] != "sudo":
-                self.status = "The eBPF helper did not build"
-                return
-            if not sys.stdin.isatty() or subprocess.run(["sudo", "-v"]).returncode:
-                self.status = "Application tracking requires sudo"
-                return
-        except OSError as error:
-            self.status = str(error)
-            return
-        command = ["sudo", "-n", "--", str(ROOT / "build/netpulse-probe"),
-                   str(ROOT / "build/usage.bpf.o"), str(seconds)]
-        try:
+            if not installed:
+                if not sudo or not shutil.which("make"):
+                    self.status = "make and sudo are required"
+                    return
+                subprocess.run(["make", "-s"], cwd=ROOT, check=True)
+                cached = subprocess.run([sudo, "-n", "-v"], stderr=subprocess.DEVNULL)
+                if cached.returncode and (not sys.stdin.isatty() or subprocess.run([sudo, "-v"]).returncode):
+                    self.status = "Application tracking requires sudo"
+                    return
+            command = [sudo, "-n", "--", str(helper_dir / "netpulse-probe"),
+                       str(helper_dir / "usage.bpf.o"), str(seconds)]
             self.process = subprocess.Popen(command, stdout=subprocess.PIPE, text=True,
                                             encoding="ascii", errors="replace")
+        except subprocess.CalledProcessError:
+            self.status = "The eBPF helper did not build"
+            return
         except OSError as error:
             self.status = str(error)
             return
@@ -323,7 +323,7 @@ class BpfProbe(AppProbe):
                         continue
         with self.lock:
             self.active = False
-            self.status = "eBPF helper stopped. Check the terminal."
+            self.status = "eBPF helper stopped. Check the process logs."
 
     def close(self):
         self.proxy_tcp.close()
@@ -570,6 +570,15 @@ class LocalServer(ThreadingHTTPServer):
         TCPServer.server_bind(self)
         # The dashboard listens on a numeric loopback address. No name lookup is needed.
         self.server_name, self.server_port = self.server_address
+
+    def service_actions(self):
+        probe = self.monitor.probe
+        if ROOT == BPF_INSTALL_ROOT and isinstance(probe, BpfProbe):
+            if probe.process is None:
+                raise OSError(probe.snapshot()[2])
+            status = probe.process.poll()
+            if status is not None:
+                raise OSError(f"The installed eBPF helper exited with status {status}")
 
 
 def main():
