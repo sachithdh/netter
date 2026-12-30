@@ -29,25 +29,23 @@ The default mode needs Python 3 and `ss` from `iproute2`. It uses read-only Linu
 - **History** is stored locally in `~/.local/state/netpulse/usage.sqlite3` by default, or under `$XDG_STATE_HOME/netpulse` when set. Netter retains 31 days of minute buckets and tracks five minutes of live samples in memory. Collection starts when you launch the tool. The dashboard shows gaps for periods without measurements.
 - **CSV export** includes timestamped interface bins and per-app totals for the selected period.
 
-## V2Ray and Xray
+## Local proxy detection
 
-Netter automatically detects local TCP listeners owned by V2Ray or Xray. It attributes loopback TCP payload to the app connected to the listener and leaves ordinary loopback traffic out of the application view. If the proxy listener belongs to another account and Linux hides its owner, start Netter with the proxy's local `--proxy-port`. [V2Ray HTTP inbound](https://www.v2fly.org/en_US/config/protocols/http.html)
+Netter automatically detects local TCP listeners owned by recognized proxy processes when their socket ownership is visible. It attributes loopback TCP payload to the app connected to the proxy and leaves ordinary loopback traffic out of the application view. For an unrecognized proxy or a listener whose owner is hidden, pass `--proxy-port` with the proxy's local TCP port.
 
 Observed TCP bytes on the proxy's external sockets appear separately as `proxy_relay` rows in CSV. They can overlap the app-side counts. Earlier records that identify only the proxy remain relay totals. Per-app attribution starts when Netter can see the client socket. It does not recover the app identity from an encrypted tunnel or measure SOCKS UDP relay traffic on the client side.
 
 ## Optional eBPF application accounting
 
-```sh
-python3 monitor.py --ebpf
-```
+For privileged eBPF launches, use an administrator-installed, root-owned `netpulse-probe` helper and `usage.bpf.o` object under `/usr/local/libexec/netter`. Only root should be able to modify those files or their installation directory. A writable checkout can allow another local user to replace the helper before `sudo` runs it.
 
-This mode requires a compatible Linux kernel with BTF and eBPF tracing support, `sudo`, `make`, a C compiler, Clang with a BPF backend, and the libbpf development headers. On Kali the build packages are `build-essential`, `clang`, `libbpf-dev`, and `linux-libc-dev`. The launcher builds the helper locally and requests sudo solely for that helper.
+This mode requires a compatible Linux kernel with BTF and eBPF tracing support and `sudo`. The installer also needs `make`, a C compiler, Clang with a BPF backend, and the libbpf development headers. On Kali the build packages are `build-essential`, `clang`, `libbpf-dev`, and `linux-libc-dev`.
 
 The helper uses verifier-checked tracing programs to observe TCP and UDP socket I/O and update byte counters. It does not capture payload contents or alter socket return values, traffic, network configuration, or kernel files. Its links are unpinned and detach when the helper exits. This mode runs custom programs in the kernel, so use default mode if you want to keep custom code out of the kernel. [eBPF tracing program types](https://docs.ebpf.io/linux/program-type/BPF_PROG_TYPE_TRACING/)
 
 The application view reports socket payload, while system totals come from the network interface. They can differ due to protocol overhead, retransmissions, VPNs and traffic handled by the kernel. The eBPF helper excludes loopback connections where the peer or bind address is available. Netter uses the read-only TCP sampler for the local proxy client connections.
 
-### Start eBPF automatically
+### Install and start eBPF
 
 From a trusted copy of the source, run this in a terminal as the account that should run Netter. Stop any manually running instance first so the service can use the dashboard port and history database.
 
@@ -55,7 +53,7 @@ From a trusted copy of the source, run this in a terminal as the account that sh
 sh install-ebpf-startup.sh
 ```
 
-The installer builds the helper, requests administrator approval to install root-owned files under `/usr/local/libexec/netter`, and adds a sudo rule for that account. The rule is limited to the installed helper, the installed BPF object, and a sampling interval of 1–60 seconds. The dashboard and history run under your account. The installer checks that eBPF is active at `http://127.0.0.1:8727` before enabling the user service at login.
+The installer builds the helper and BPF object, requests administrator approval to install them, and adds a sudo rule for that account. The rule is limited to the installed helper, the installed BPF object, and a sampling interval of 1–60 seconds. The dashboard and history run under your account. The installer checks that eBPF is active at `http://127.0.0.1:8727` before enabling the user service at login.
 
 ```sh
 systemctl --user status netter.service
