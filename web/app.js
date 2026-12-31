@@ -11,6 +11,9 @@ const themeValue = name => theme.getPropertyValue(name).trim();
 const chartColors = [themeValue("--teal"), themeValue("--violet")];
 const canvas = el("plot");
 const context = canvas.getContext("2d");
+const sidebar = el("sidebar");
+const sidebarToggle = el("sidebar-toggle");
+const sidebarPreference = "netter.sidebarHidden";
 let period = "1h";
 let data = null;
 let request = 0;
@@ -43,6 +46,14 @@ function element(tag, text = "", className = "") {
   if (text) node.textContent = text;
   if (className) node.className = className;
   return node;
+}
+
+function setSidebarHidden(hidden) {
+  sidebar.hidden = hidden;
+  const label = hidden ? "Show sidebar" : "Hide sidebar";
+  sidebarToggle.setAttribute("aria-expanded", String(!hidden));
+  sidebarToggle.setAttribute("aria-label", label);
+  sidebarToggle.title = label;
 }
 
 function navigate() {
@@ -374,6 +385,22 @@ function exportCsv() {
   link.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
+
+try {
+  setSidebarHidden(localStorage.getItem(sidebarPreference) === "true");
+} catch {
+  // Keep the default when browser storage is unavailable.
+}
+sidebarToggle.addEventListener("click", () => {
+  const hidden = !sidebar.hidden;
+  setSidebarHidden(hidden);
+  try {
+    localStorage.setItem(sidebarPreference, String(hidden));
+  } catch {
+    // The toggle still works for the current page.
+  }
+});
+sidebarToggle.hidden = false;
 
 window.addEventListener("hashchange", navigate);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });

@@ -68,10 +68,14 @@ h2 {
   margin: 0;
 }
 .shell {
+  --sidebar-width: 15%;
   min-height: 100vh;
   min-height: 100dvh;
   display: grid;
-  grid-template-columns: 15% minmax(0, 1fr) 20%;
+  grid-template-columns: var(--sidebar-width) minmax(0, 1fr) 20%;
+}
+.shell:has(> .sidebar[hidden]) {
+  --sidebar-width: 0px;
 }
 .sidebar,
 .rail {
@@ -173,6 +177,7 @@ nav a[aria-current] span {
 }
 
 main {
+  grid-column: 2;
   min-width: 0;
 }
 .top {
@@ -184,6 +189,40 @@ main {
   padding: 5px var(--page-gutter) 8px;
   border-bottom: 1px solid var(--line);
   background: var(--panel-dark);
+}
+.top-heading {
+  display: flex;
+  align-items: center;
+  gap: clamp(7px, 1vw, 14px);
+}
+.sidebar-toggle {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  color: var(--subtle);
+  background: #101219;
+  border: 1px solid #21242d;
+  border-radius: 5px;
+}
+.sidebar-toggle:hover {
+  color: var(--text);
+  border-color: #3c4356;
+}
+.sidebar-toggle span {
+  position: relative;
+  width: 16px;
+  height: 14px;
+  border: 1px solid currentColor;
+  border-radius: 3px;
+}
+.sidebar-toggle span::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 4px;
+  border-left: 1px solid currentColor;
 }
 h1 {
   font-size: clamp(13px, 1.53vw, 23px);
@@ -778,7 +817,8 @@ td:last-child {
 
 @media (max-width: 800px) {
   .shell {
-    grid-template-columns: 112px minmax(0, 1fr);
+    --sidebar-width: 112px;
+    grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
   }
   .rail {
     grid-column: 2;
@@ -846,6 +886,10 @@ td:last-child {
     flex-wrap: wrap;
     padding: 13px 10px;
     gap: 11px;
+  }
+  .sidebar-toggle {
+    width: 36px;
+    height: 36px;
   }
   h1 {
     font-size: 18px;
