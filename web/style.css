@@ -232,8 +232,8 @@ nav a[aria-current],
   border-color: rgb(255 255 255 / 18%);
 }
 .export {
-  border: 1px solid #62e7ef;
-  background: linear-gradient(110deg, #11e6d6, #46d6fb);
+  border: 1px solid white;
+  background: white;
   color: #06191c;
   padding: clamp(2px, 0.33vw, 5px) clamp(6px, 0.85vw, 13px);
   border-radius: 5px;
@@ -247,7 +247,8 @@ nav a[aria-current],
   margin-right: 2px;
 }
 .export:hover:not(:disabled) {
-  background: #8bf6ed;
+  background: var(--text);
+  border-color: var(--text);
 }
 .page {
   padding: clamp(12px, 2.9vh, 27px) var(--page-gutter) var(--panel-gap);
