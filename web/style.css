@@ -294,14 +294,7 @@ h1 {
   flex-direction: column;
   justify-content: center;
 }
-.metric::before {
-  content: "";
-  position: absolute;
-  inset: 0 8px auto;
-  height: 1px;
-  background: linear-gradient(90deg, transparent, var(--accent), transparent);
-  opacity: 0.3;
-}
+
 .metric-top {
   display: flex;
   align-items: center;
