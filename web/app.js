@@ -11,6 +11,11 @@ const themeValue = name => theme.getPropertyValue(name).trim();
 const chartColors = [themeValue("--teal"), themeValue("--violet")];
 const canvas = el("plot");
 const context = canvas.getContext("2d");
+const sidebar = el("sidebar");
+const sidebarToggle = el("sidebar-toggle");
+const sidebarPreference = "netter.sidebarHidden";
+const connectionText = el("connection-text");
+const connectionDot = el("connection-dot");
 let period = "1h";
 let data = null;
 let request = 0;
@@ -43,6 +48,14 @@ function element(tag, text = "", className = "") {
   if (text) node.textContent = text;
   if (className) node.className = className;
   return node;
+}
+
+function setSidebarHidden(hidden) {
+  sidebar.hidden = hidden;
+  const label = hidden ? "Show sidebar" : "Hide sidebar";
+  sidebarToggle.setAttribute("aria-expanded", String(!hidden));
+  sidebarToggle.setAttribute("aria-label", label);
+  sidebarToggle.title = label;
 }
 
 function navigate() {
@@ -273,7 +286,7 @@ function render() {
   const total = data.rx + data.tx;
   const measured = data.series.some(row => row[3] > 0);
   const values = {
-    scope: periods[period], "total-value": measured ? bytes(total) : "—",
+    "total-value": measured ? bytes(total) : "—",
     "rx-value": measured ? bytes(data.rx) : "—", "tx-value": measured ? bytes(data.tx) : "—",
     "peak-value": measured ? speed(data.peakRx) : "—", "donut-total": measured ? bytes(total) : "—",
     "rx-speed": data.interfaces.length ? `${speed(data.speed[0])} NOW` : "NO ACTIVE UPLINK",
@@ -282,14 +295,16 @@ function render() {
     "rail-tx": data.interfaces.length ? speed(data.speed[1]) : "—",
     "rail-interfaces": data.interfaces.join(", ") || "None",
     "sample-time": `${data.sampleSeconds} s`, "app-status": data.appActive ? "Active" : "Inactive",
-    "connection-text": data.issue ? "Interface counters unavailable" :
-      data.interfaces.length ? `Local collector · updated ${time(data.updated)}` : "Local collector · no active uplink",
     "interface-mode": data.manual ? "MANUAL UPLINK SELECTION" : "AUTOMATIC UPLINK SELECTION",
     "app-description": data.appMethod === "ebpf" ? "TCP / UDP PAYLOAD · GROUPED BY EXECUTABLE NAME" :
       "OBSERVED TCP PAYLOAD · GROUPED BY EXECUTABLE NAME",
   };
   for (const [id, value] of Object.entries(values)) el(id).textContent = value;
-  el("connection-dot").classList.toggle("idle", Boolean(data.issue || !data.interfaces.length));
+  if (connectionText) {
+    connectionText.textContent = data.issue ? "Interface counters unavailable" :
+      data.interfaces.length ? `Local collector · updated ${time(data.updated)}` : "Local collector · no active uplink";
+  }
+  connectionDot?.classList.toggle("idle", Boolean(data.issue || !data.interfaces.length));
   const proxies = data.proxyListeners ?? [];
   const appStatus = el("app-status");
   appStatus.title = [data.appStatus, ...proxies].join(" · ");
@@ -340,11 +355,12 @@ async function refresh() {
     if (token !== request) return;
     data = next;
     render();
+    el("scope").textContent = periods[period];
     el("export").disabled = false;
   } catch {
     if (token !== request) return;
-    el("connection-text").textContent = "Waiting for local collector";
-    el("connection-dot").classList.add("idle");
+    if (connectionText) connectionText.textContent = "Waiting for local collector";
+    connectionDot?.classList.add("idle");
   } finally {
     if (token === request) {
       const delay = document.hidden ? 30000 : ["live", "1h"].includes(period) ? 2500 : 8000;
@@ -374,6 +390,22 @@ function exportCsv() {
   link.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
+
+try {
+  setSidebarHidden(localStorage.getItem(sidebarPreference) === "true");
+} catch {
+  // Keep the default when browser storage is unavailable.
+}
+sidebarToggle.addEventListener("click", () => {
+  const hidden = !sidebar.hidden;
+  setSidebarHidden(hidden);
+  try {
+    localStorage.setItem(sidebarPreference, String(hidden));
+  } catch {
+    // The toggle still works for the current page.
+  }
+});
+sidebarToggle.hidden = false;
 
 window.addEventListener("hashchange", navigate);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });

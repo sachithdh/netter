@@ -61,3 +61,16 @@ journalctl --user -u netter.service -n 30
 ```
 
 To collect before login and after logout, enable lingering with `loginctl enable-linger "$USER"`.
+
+### Update the installed dashboard UI
+
+The eBPF service loads its installed copies of the dashboard files at startup. After editing the UI, run these commands from the Netter checkout to copy the files and restart the service.
+
+```sh
+sudo install -o root -g root -m 0644 \
+  web/index.html web/style.css web/app.js web/netter.png \
+  /usr/local/libexec/netter/web/ &&
+systemctl --user restart netter.service
+```
+
+Refresh the dashboard at [http://127.0.0.1:8727](http://127.0.0.1:8727) to see the changes.
