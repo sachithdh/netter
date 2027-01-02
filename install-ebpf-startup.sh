@@ -21,7 +21,7 @@ source_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
 stage=$(mktemp -d)
 trap 'rm -rf -- "$stage"' EXIT
 trap 'exit 1' HUP INT TERM
-cp -- "$source_dir/Makefile" "$source_dir/monitor.py" "$stage/"
+cp -- "$source_dir/Makefile" "$source_dir/monitor.py" "$source_dir"/analytics*.py "$stage/"
 cp -R -- "$source_dir/probe" "$source_dir/web" "$stage/"
 make -C "$stage"
 
@@ -68,9 +68,9 @@ fi
     /usr/sbin/visudo -cf "$rule"
 
     /usr/bin/install -o root -g root -m 0755 "$stage/build/netpulse-probe" "$destination/"
-    /usr/bin/install -o root -g root -m 0644 "$stage/build/usage.bpf.o" "$stage/monitor.py" "$destination/"
+    /usr/bin/install -o root -g root -m 0644 "$stage/build/usage.bpf.o" "$stage/monitor.py" "$stage"/analytics*.py "$destination/"
     /usr/bin/install -o root -g root -m 0644 "$stage/web/index.html" "$stage/web/style.css" \
-        "$stage/web/app.js" "$stage/web/netter.png" "$destination/web/"
+        "$stage/web/app.js" "$stage/web/netter.png" "$stage"/web/analytics* "$destination/web/"
     /usr/bin/mv -fT -- "$rule" "/etc/sudoers.d/netter-ebpf-$account_id"
 ' netter-install "$stage" "$account_id"
 
