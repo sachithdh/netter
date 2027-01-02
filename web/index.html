@@ -7,7 +7,9 @@
     <title>Netter · Network Monitor</title>
     <link rel="icon" href="/netter.png" type="image/png" sizes="320x320" />
     <link rel="stylesheet" href="/style.css" />
+    <link rel="stylesheet" href="/analytics.css" />
     <script src="/app.js" defer></script>
+    <script type="module" src="/analytics.js"></script>
   </head>
   <body>
     <div class="shell">
@@ -29,6 +31,7 @@
           <a href="#overview" data-page="overview" aria-current="page"
             ><span aria-hidden="true">▦</span> Overview</a
           >
+          <a href="#analytics" data-page="analytics"><span aria-hidden="true">↗</span> Analytics</a>
           <a href="#applications" data-page="applications"
             ><span aria-hidden="true">⊞</span> Applications</a
           >
@@ -204,6 +207,8 @@
             </article>
           </div>
         </section>
+
+        <section id="analytics" class="page analytics" aria-label="Analytics" hidden></section>
 
         <section
           id="applications"
