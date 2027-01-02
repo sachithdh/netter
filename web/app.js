@@ -2,7 +2,7 @@
 
 const el = id => document.getElementById(id);
 const periods = { live: "LAST 5 MINUTES", "1h": "LAST HOUR", "24h": "LAST 24 HOURS", "7d": "LAST 7 DAYS", "30d": "LAST 30 DAYS" };
-const titles = { overview: "Network usage", applications: "Applications", interfaces: "Interfaces" };
+const titles = { overview: "Network usage", applications: "Applications", interfaces: "Interfaces", analytics: "Analytics" };
 const timeFormat = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 const dateFormat = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
 const dayFormat = new Intl.DateTimeFormat(undefined, { weekday: "short" });
@@ -67,6 +67,8 @@ function navigate() {
     else link.removeAttribute("aria-current");
   }
   el("page-title").textContent = titles[page];
+  document.querySelector(".toolbar").hidden = page === "analytics";
+  window.dispatchEvent(new CustomEvent("netter:navigate", { detail: page }));
   if (data) render();
 }
 
@@ -332,7 +334,7 @@ function render() {
       return row;
     });
     el("interface-list").replaceChildren(...(rows.length ? rows : [element("p", "No external interfaces available.", "empty")]));
-  } else {
+  } else if (page === "overview") {
     const share = total ? Math.round(100 * data.rx / total) : 0;
     el("rx-share").textContent = total ? `${share}%` : "—";
     el("tx-share").textContent = total ? `${100 - share}%` : "—";

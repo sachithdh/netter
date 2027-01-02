@@ -22,6 +22,10 @@ import threading
 import time
 from urllib.parse import parse_qs, urlsplit
 
+import analytics_store
+from analytics import Analytics, analytics_csv
+from analytics_time import validate_settings
+
 
 ROOT = Path(__file__).resolve().parent
 BPF_INSTALL_ROOT = Path("/usr/local/libexec/netter")
@@ -29,6 +33,9 @@ RANGES = {"live": (300, 5), "1h": (3600, 60), "24h": (86400, 1800),
           "7d": (604800, 10800), "30d": (2592000, 43200)}
 ASSETS = {"/": ("index.html", "text/html"), "/style.css": ("style.css", "text/css"),
           "/app.js": ("app.js", "text/javascript"), "/netter.png": ("netter.png", "image/png")}
+for filename, mime in (("analytics.css", "text/css"), ("analytics.js", "text/javascript"),
+                       ("analytics-charts.js", "text/javascript"), ("analytics-tabs.js", "text/javascript")):
+    ASSETS[f"/{filename}"] = (filename, mime)
 TCP_FIELD = re.compile(r"(?:^|\s)(sk|bytes_received|bytes_acked|bytes_sent|bytes_retrans):([\da-f]+)")
 SOCKET_OWNER = re.compile(r'"([^"]*)",pid=(\d+),fd=\d+')
 PROXY_EXECUTABLES = frozenset({"v2ray", "v2ray-core", "xray", "xray-core"})
@@ -71,7 +78,8 @@ def active_uplinks(available):
         pass
     routed = {min(routes)[1] for routes in (ipv4, ipv6) if routes}
     if routed:
-        return routed
+        physical = {name for name in routed if (Path("/sys/class/net") / name / "device").exists()}
+        return physical or routed
 
     connected = set()
     for name in available:
@@ -91,11 +99,16 @@ class AppProbe:
         self.status = "System-only mode"
         self.active = False
         self.counters = {}
+        self.frame = None
         self.lock = threading.Lock()
 
     def snapshot(self):
         with self.lock:
             return self.counters, self.active, self.status
+
+    def sample(self):
+        with self.lock:
+            return self.frame, self.counters if self.active else None
 
     def proxy_listeners(self):
         return ()
@@ -241,11 +254,13 @@ class TcpProbe(AppProbe):
                                 totals[name] = (name, total_rx + max(0, rx - old_rx),
                                                 total_tx + max(0, tx - old_tx))
                     self.counters = totals
+                    self.frame = (time.time(), time.monotonic())
                     self.listeners = listeners
                     self.active = True
                     self.status = f"Visible TCP sockets sampled every {interval} s"
                 previous = sockets
             except (OSError, subprocess.SubprocessError):
+                previous = None
                 with self.lock:
                     self.active = False
                     self.status = "TCP socket counters unavailable"
@@ -314,6 +329,7 @@ class BpfProbe(AppProbe):
                 elif line == "END":
                     with self.lock:
                         self.counters = counters
+                        self.frame = (time.time(), time.monotonic())
                 else:
                     try:
                         key, rx, tx, name = line.split("\t")
@@ -365,6 +381,8 @@ class Monitor:
                 rx INTEGER NOT NULL, tx INTEGER NOT NULL, PRIMARY KEY (minute, name)
             ) WITHOUT ROWID;
         """)
+        analytics_store.init(self.db)
+        self.analytics = Analytics(state)
         self.seconds = seconds
         self.wanted = set(wanted)
         self.probe = probe
@@ -386,12 +404,17 @@ class Monitor:
         previous = {}
         previous_uplinks = set()
         previous_apps = {}
+        previous_frame = None
+        previous_frame_apps = {}
         last_flush = time.monotonic()
         last_cleanup = -float("inf")
         before = last_flush
+        previous_stamp = time.time()
+        last_stamp = previous_stamp
         while not self.stop.is_set():
             current = time.monotonic()
-            now = int(time.time())
+            stamp = time.time()
+            now = int(stamp)
             span = current - before
             before = current
             minute = now // 60 * 60
@@ -404,26 +427,55 @@ class Monitor:
                     counts[0] += max(rx - old_rx, 0)
                     counts[1] += max(tx - old_tx, 0)
             previous_apps = app_counters
+            frame, frame_apps = self.probe.sample()
+            app_frame = None
+            if frame_apps is None:
+                previous_frame = None
+                previous_frame_apps = {}
+            elif frame and frame != previous_frame:
+                if previous_frame:
+                    elapsed = frame[1] - previous_frame[1]
+                    if 0 < elapsed <= max(4, self.seconds) * 2 + 1 and frame[0] > previous_frame[0]:
+                        measurements = defaultdict(lambda: [0, 0])
+                        for key, (name, app_rx, app_tx) in frame_apps.items():
+                            _, old_rx, old_tx = previous_frame_apps.get(key, (name, 0, 0))
+                            change = analytics_store.delta((app_rx, app_tx), (old_rx, old_tx))
+                            if change and any(change) and not is_proxy(name):
+                                counts = measurements[name]
+                                counts[0] += change[0]
+                                counts[1] += change[1]
+                        app_frame = frame[0], elapsed, measurements
+                previous_frame, previous_frame_apps = frame, frame_apps
             try:
                 counters = read_interfaces()
                 uplinks = self.wanted & counters.keys() if self.wanted else active_uplinks(counters)
                 issue = None
             except (OSError, ValueError) as error:
                 counters, uplinks, issue = {}, set(), str(error)
-            common = uplinks & previous_uplinks
-            rx = sum(max(counters[name][0] - previous[name][0], 0) for name in common)
-            tx = sum(max(counters[name][1] - previous[name][1], 0) for name in common)
+            interfaces = {}
+            if (0 < span <= self.seconds * 2 + 1 and stamp > last_stamp and
+                    abs(stamp - previous_stamp - span) < 2):
+                for name in uplinks & previous_uplinks:
+                    change = analytics_store.delta(counters[name], previous[name])
+                    if change is not None:
+                        interfaces[name] = change
             previous, previous_uplinks = counters, uplinks
-            speed = (rx / span, tx / span) if common and span else (0, 0)
+            previous_stamp, last_stamp = stamp, max(last_stamp, stamp)
+            rx = sum(counts[0] for counts in interfaces.values())
+            tx = sum(counts[1] for counts in interfaces.values())
+            speed = (rx / span, tx / span) if interfaces else (0, 0)
 
             with self.lock:
                 if self.updated is None or uplinks != self.uplinks:
                     self.events.appendleft([now, sorted(uplinks)])
                 self.uplinks, self.available, self.issue = uplinks, set(counters), issue
                 self.updated, self.speed = now, speed
-                if common or app_delta:
-                    self.recent.append((now, rx, tx, span if common else 0, speed, app_delta))
-                if common:
+                measured = analytics_store.record(self.db, stamp, span, interfaces,
+                                                   (rx, tx) if interfaces else None, app_frame)
+                if measured or app_delta:
+                    self.recent.append((now, rx if measured else 0, tx if measured else 0,
+                                        span if measured else 0, speed, app_delta))
+                if measured:
                     self.db.execute("""
                         INSERT INTO traffic VALUES (?, ?, ?, ?, ?, ?)
                         ON CONFLICT(minute) DO UPDATE SET
@@ -439,9 +491,8 @@ class Monitor:
                             rx = applications.rx + excluded.rx, tx = applications.tx + excluded.tx
                     """, ((minute, name, *counts) for name, counts in app_delta.items()))
                 if current - last_cleanup >= 3600:
-                    keep_since = minute - 31 * 86400
-                    self.db.execute("DELETE FROM traffic WHERE minute < ?", (keep_since,))
-                    self.db.execute("DELETE FROM applications WHERE minute < ?", (keep_since,))
+                    keep_since = minute - analytics_store.RAW_DAYS * 86400
+                    self.db.execute("DELETE FROM analytics_samples WHERE stamp < ?", (keep_since,))
                     last_cleanup = current
                 if current - last_flush >= 10:
                     self.db.commit()
@@ -523,13 +574,15 @@ class Monitor:
 
 
 class Handler(BaseHTTPRequestHandler):
-    def do_GET(self):
+    def allowed_host(self):
         host = self.headers.get("Host")
         port = self.server.server_port
-        if host not in {f"127.0.0.1:{port}", f"localhost:{port}"}:
+        return host in {f"127.0.0.1:{port}", f"localhost:{port}"}
+
+    def do_GET(self):
+        if not self.allowed_host():
             self.send_error(HTTPStatus.FORBIDDEN)
             return
-
         url = urlsplit(self.path)
         asset_path = "/netter.png" if url.path == "/favicon.ico" else url.path
         if asset_path in self.server.assets:
@@ -541,11 +594,68 @@ class Handler(BaseHTTPRequestHandler):
                 return
             body = json.dumps(self.server.monitor.dashboard(period), ensure_ascii=True).encode()
             content_type = "application/json"
+        elif url.path in {"/api/analytics", "/api/analytics/export", "/api/analytics/settings"}:
+            try:
+                analytics = self.server.monitor.analytics
+                if url.path == "/api/analytics/settings":
+                    self.json_response(analytics.settings())
+                    return
+                params = parse_qs(url.query, keep_blank_values=True, max_num_fields=16)
+                if url.path.endswith("/export"):
+                    body = analytics_csv(analytics.report(params, export=True)).encode()
+                    content_type = "text/csv"
+                else:
+                    self.json_response(analytics.report(params))
+                    return
+            except ValueError as error:
+                self.json_response({"error": str(error)}, HTTPStatus.BAD_REQUEST)
+                return
+            except sqlite3.Error:
+                self.json_response({"error": "Analytics history is temporarily unavailable."},
+                                   HTTPStatus.SERVICE_UNAVAILABLE)
+                return
         else:
             self.send_error(HTTPStatus.NOT_FOUND)
             return
 
-        self.send_response(HTTPStatus.OK)
+        self.respond(body, content_type)
+
+    def do_PUT(self):
+        if not self.allowed_host() or self.headers.get("Origin") not in (
+                None, f"http://{self.headers.get('Host')}"):
+            self.send_error(HTTPStatus.FORBIDDEN)
+            return
+        if self.path != "/api/analytics/settings":
+            self.send_error(HTTPStatus.NOT_FOUND)
+            return
+        if self.headers.get_content_type() != "application/json":
+            self.json_response({"error": "Send settings as application/json."},
+                               HTTPStatus.UNSUPPORTED_MEDIA_TYPE)
+            return
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            if not 0 < length <= 16384:
+                raise ValueError("Settings must be between 1 and 16,384 bytes.")
+            payload = json.loads(self.rfile.read(length))
+            monitor = self.server.monitor
+            with monitor.lock:
+                value = validate_settings(payload, analytics_store.settings(monitor.db))
+                analytics_store.save(monitor.db, value)
+            monitor.analytics.invalidate()
+            self.json_response(value)
+        except ValueError as error:
+            self.json_response({"error": str(error)}, HTTPStatus.BAD_REQUEST)
+        except sqlite3.Error:
+            self.json_response({"error": "Could not save analytics settings."}, HTTPStatus.SERVICE_UNAVAILABLE)
+
+    def json_response(self, value, status=HTTPStatus.OK):
+        self.respond(json.dumps(value, ensure_ascii=True, allow_nan=False).encode(),
+                     "application/json", status)
+
+    def respond(self, body, content_type, status=HTTPStatus.OK):
+        self.send_response(status)
+        if content_type == "text/csv":
+            self.send_header("Content-Disposition", 'attachment; filename="netter-analytics.csv"')
         if content_type.startswith("text/") or content_type == "application/json":
             content_type += "; charset=utf-8"
         self.send_header("Content-Type", content_type)
